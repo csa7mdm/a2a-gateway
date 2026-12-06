@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release --locked
+      - name: Package artifact
+        run: |
+          mkdir -p dist
+          cp target/release/a2a-gateway dist/a2a-gateway-linux-x86_64
+          (cd dist && sha256sum a2a-gateway-linux-x86_64 > a2a-gateway-linux-x86_64.sha256)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/a2a-gateway-linux-x86_64 \
+            dist/a2a-gateway-linux-x86_64.sha256 \
+            --title "a2a-gateway ${GITHUB_REF_NAME}" \
+            --generate-notes
