@@ -1,6 +1,63 @@
 # a2a-gateway
 
-Lean, production-grade Rust A2A Edge Gateway designed for low-memory VMs (such as GCP Always Free `e2-micro`), with strict JSON media-type / CORS CSRF defense, zero-copy SSE streaming passthrough, per-tenant token-bucket rate limiting, Mizan zero-PII JSONL telemetry, and a stateless MCP 2.0 (`2026-07-28`) discovery facade.
+[![CI](https://github.com/csa7mdm/a2a-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/csa7mdm/a2a-gateway/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/a2a-gateway.svg)](https://crates.io/crates/a2a-gateway)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/csa7mdm/a2a-gateway)
+
+Lean, production-grade **Rust A2A (Agent2Agent v1.0) Edge Gateway** engineered for low-memory VMs (such as GCP Always Free `e2-micro`), featuring:
+
+- **Strict Edge Media-Type / CSRF Defense:** Enforces `application/json` or `application/*+json` (including `application/a2a+json`) before body parsing, blocking cross-origin `text/plain` and form-encoded CORS simple requests with JSON-RPC `-32005` (`CONTENT_TYPE_NOT_SUPPORTED`).
+- **Constant-Time Auth & Per-Tenant Rate Limiting:** Optional Bearer token verification + lightweight token-bucket rate limiter per tenant (`/{tenant}/agents/{agent_id}`).
+- **Dynamic Agent Discovery & Aggregated Card:** Discovers upstream `/.well-known/agent-card.json` endpoints and serves a deterministic aggregated A2A v1.0 Agent Card.
+- **Zero-Copy SSE Streaming Passthrough:** Proxies `SendStreamingMessage` / `text/event-stream` responses chunk-by-chunk with no buffering.
+- **Zero-PII Mizan Telemetry:** Emits structured JSONL metrics (`ts_ms`, `tenant`, `agent_id`, `rpc_method`, `status`, `streaming`, `latency_ms`, `bytes_in`, `bytes_out`) — never logs message bodies, prompts, headers, or IP addresses.
+- **Stateless MCP 2.0 (`2026-07-28`) Discovery Facade:** Exposes registered healthy A2A skills via `POST /mcp` (`server/discover` and `tools/list`) with `cacheScope` and `ttlMs`.
+- **Optional `langextract-agent` Binary (`--features langextract-agent`):** Ships a zero-LLM-cost A2A v1.0 agent powered by [`langextract-core`](https://crates.io/crates/langextract-core) for deterministic text cleaning, chunking, and snippet grounding.
+
+## Real Production Benchmark (GCP Always Free `e2-micro`, 1 GB RAM)
+
+Measured live on `mizan-cloud-prod` (`e2-micro`, `us-central1`, 300 concurrent `SendMessage` JSON-RPC requests at concurrency=10, full round-trip `a2a-gateway` -> `langextract-agent` -> `langextract-core 0.3.0` + JSONL telemetry):
+
+| Metric | Measured Value |
+|---|---:|
+| **Throughput** | **973.6 RPS** (`300 reqs` in `0.308s`) |
+| **End-to-End Latency (p50 / p95 / p99)** | **8.99 ms / 18.24 ms / 25.21 ms** |
+| **`langextract-core` Compute (p50 / p95 / p99)** | **25 us / 41 us / 71 us** |
+| **`a2a-gateway` RSS (idle / post-bench)** | **5.4 MB / 6.5 MB** |
+| **`langextract-agent` RSS (idle / post-bench)** | **4.0 MB / 6.8 MB** |
+| **Combined Stack Memory** | **< 13.5 MB RSS** |
+
+## Live Demo (Try It Now)
+
+```bash
+# 1. Aggregated A2A v1.0 Agent Card
+curl -s https://a2a.35-209-222-203.sslip.io/.well-known/agent-card.json
+
+# 2. Stateless MCP 2.0 (2026-07-28) Discovery
+curl -s -X POST https://a2a.35-209-222-203.sslip.io/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover"}'
+
+# 3. Live A2A v1.0 SendMessage (clean, chunk & ground snippets via langextract-core)
+curl -s -X POST https://a2a.35-209-222-203.sslip.io/agents/langextract \
+  -H "Content-Type: application/json" \
+  -H "A2A-Version: 1.0" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"demo-1","role":"ROLE_USER","parts":[{"text":"Rust A2A Edge Gateway runs in 5.4 MB RSS on GCP e2-micro."}]},"metadata":{"maxChars":120,"overlap":10,"snippets":["5.4 MB RSS"]}}}'
+```
+
+## Install & Run
+
+```bash
+# Install from crates.io
+cargo install a2a-gateway
+
+# Or build with the optional LangExtract A2A v1.0 agent
+cargo install a2a-gateway --features langextract-agent
+
+# Run with config
+cp a2a-gateway.example.toml a2a-gateway.local.toml
+a2a-gateway a2a-gateway.local.toml
+```
 
 ## Endpoints
 
@@ -13,17 +70,10 @@ Lean, production-grade Rust A2A Edge Gateway designed for low-memory VMs (such a
 | `POST /{tenant}/agents/{agent_id}` | Multi-tenant JSON-RPC 2.0 & SSE proxy |
 | `POST /mcp` | Stateless MCP 2.0 (`2026-07-28`) `server/discover` & `tools/list` facade |
 
-## Quickstart
-
-```bash
-cp a2a-gateway.example.toml a2a-gateway.local.toml
-cargo run --release -- a2a-gateway.local.toml
-```
-
 ## Verification
 
 ```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --all-targets --all-features
+cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 ```
