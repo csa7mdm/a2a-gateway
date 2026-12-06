@@ -1,0 +1,21 @@
+[Unit]
+Description=Rust A2A Edge Gateway (Mizan Cloud)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=a2a-gateway
+Group=a2a-gateway
+ExecStart=/usr/local/bin/a2a-gateway /etc/a2a-gateway/config.toml
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/a2a-gateway
+MemoryMax=64M
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

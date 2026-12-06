@@ -1,0 +1,5 @@
+/target
+*.log
+.env
+a2a-gateway.local.toml
+telemetry.jsonl
