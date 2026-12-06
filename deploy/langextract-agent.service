@@ -1,0 +1,22 @@
+[Unit]
+Description=LangExtract A2A v1.0 Agent (langextract-core 0.3.0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=a2a-gateway
+Group=a2a-gateway
+ExecStart=/usr/local/bin/langextract-agent
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+MemoryMax=64M
+Environment=LANGEXTRACT_AGENT_BIND=127.0.0.1:9001
+Environment=LANGEXTRACT_AGENT_URL=http://127.0.0.1:9001
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

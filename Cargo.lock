@@ -4,12 +4,13 @@ version = 4
 
 [[package]]
 name = "a2a-gateway"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bytes",
  "futures-util",
  "http-body-util",
+ "langextract-core",
  "reqwest",
  "serde",
  "serde_json",
@@ -536,6 +537,16 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "langextract-core"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c44f858c7505923c68b04e740e01c287d816416aae46cbf399e7ff1aa5a7d5c"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
