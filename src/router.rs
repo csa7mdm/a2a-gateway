@@ -12,9 +12,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::config::GatewayConfig;
+use crate::proof::{ProofHook, sha256};
 use crate::registry::AgentRegistry;
 use crate::security::{TenantRateLimiter, check_bearer_auth, is_json_content_type};
-use crate::telemetry::{TelemetryEvent, TelemetrySink, now_unix_ms};
+use crate::telemetry::{ProxyMeta, TelemetryEvent, TelemetrySink, now_unix_ms};
 
 const JSONRPC_CONTENT_TYPE_NOT_SUPPORTED: i32 = -32005;
 const JSONRPC_METHOD_NOT_FOUND: i32 = -32601;
@@ -27,10 +28,13 @@ pub struct GatewayState {
     pub client: reqwest::Client,
     pub rate_limiter: Arc<TenantRateLimiter>,
     pub telemetry: TelemetrySink,
+    proof: Option<ProofHook>,
 }
 
 impl GatewayState {
-    pub fn new(config: GatewayConfig) -> Self {
+    pub fn new(mut config: GatewayConfig) -> Self {
+        config.proof.apply_env();
+        let proof = ProofHook::new(&config.proof);
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(config.upstream_timeout_ms))
             .build()
@@ -44,6 +48,7 @@ impl GatewayState {
             client,
             rate_limiter,
             telemetry,
+            proof,
         }
     }
 }
@@ -150,10 +155,6 @@ async fn proxy_agent_inner(
         );
     };
 
-    let rpc_method = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string));
-
     let a2a_version = headers
         .get("a2a-version")
         .and_then(|v| v.to_str().ok())
@@ -170,6 +171,7 @@ async fn proxy_agent_inner(
         req_builder = req_builder.header("a2a-extensions", ext);
     }
 
+    let request_hash = state.proof.as_ref().map(|_| sha256(&body));
     let upstream_resp = match req_builder.body(body).send().await {
         Ok(resp) => resp,
         Err(err) => {
@@ -178,15 +180,15 @@ async fn proxy_agent_inner(
                 .telemetry
                 .record(TelemetryEvent {
                     ts_ms: now_unix_ms(),
-                    route: format!("/agents/{agent_id}"),
                     tenant,
-                    agent_id,
-                    rpc_method,
-                    status: StatusCode::BAD_GATEWAY.as_u16(),
-                    streaming: false,
                     latency_ms,
-                    bytes_in,
-                    bytes_out: 0,
+                    ok: false,
+                    meta: ProxyMeta {
+                        status: StatusCode::BAD_GATEWAY.as_u16(),
+                        streaming: false,
+                        bytes_in,
+                        bytes_out: 0,
+                    },
                 })
                 .await;
             return jsonrpc_error(
@@ -215,15 +217,15 @@ async fn proxy_agent_inner(
             .telemetry
             .record(TelemetryEvent {
                 ts_ms: now_unix_ms(),
-                route: format!("/agents/{agent_id}"),
                 tenant,
-                agent_id,
-                rpc_method,
-                status: status.as_u16(),
-                streaming: true,
                 latency_ms,
-                bytes_in,
-                bytes_out: 0,
+                ok: status.is_success(),
+                meta: ProxyMeta {
+                    status: status.as_u16(),
+                    streaming: true,
+                    bytes_in,
+                    bytes_out: 0,
+                },
             })
             .await;
 
@@ -241,7 +243,9 @@ async fn proxy_agent_inner(
         return resp;
     }
 
-    let resp_bytes = upstream_resp.bytes().await.unwrap_or_default();
+    let resp_bytes = upstream_resp.bytes().await;
+    let complete = resp_bytes.is_ok();
+    let resp_bytes = resp_bytes.unwrap_or_default();
     let bytes_out = resp_bytes.len();
     let latency_ms = started.elapsed().as_millis() as u64;
 
@@ -249,23 +253,31 @@ async fn proxy_agent_inner(
         .telemetry
         .record(TelemetryEvent {
             ts_ms: now_unix_ms(),
-            route: format!("/agents/{agent_id}"),
             tenant,
-            agent_id,
-            rpc_method,
-            status: status.as_u16(),
-            streaming: false,
             latency_ms,
-            bytes_in,
-            bytes_out,
+            ok: status.is_success() && complete,
+            meta: ProxyMeta {
+                status: status.as_u16(),
+                streaming: false,
+                bytes_in,
+                bytes_out,
+            },
         })
         .await;
 
+    let mut response_headers = HeaderMap::new();
+    if let Ok(ct) = HeaderValue::from_str(&content_type) {
+        response_headers.insert(header::CONTENT_TYPE, ct);
+    }
+    if let (Some(proof), Some(request_hash)) = (&state.proof, request_hash)
+        && complete
+        && is_json_content_type(&response_headers)
+    {
+        proof.attach(&mut response_headers, request_hash, &resp_bytes);
+    }
     let mut resp = Response::new(Body::from(resp_bytes));
     *resp.status_mut() = status;
-    if let Ok(ct) = HeaderValue::from_str(&content_type) {
-        resp.headers_mut().insert(header::CONTENT_TYPE, ct);
-    }
+    *resp.headers_mut() = response_headers;
     resp
 }
 

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use axum::{
     Json, Router,
     body::Body,
@@ -7,6 +9,8 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use std::{process::Command, sync::Arc, time::Duration};
+use tokio::sync::{Notify, mpsc};
 use tower::ServiceExt;
 
 use a2a_gateway::config::{
@@ -192,6 +196,7 @@ async fn proxies_unary_and_sse_and_records_zero_pii_telemetry() {
         .await
         .unwrap();
     assert_eq!(unary_resp.status(), StatusCode::OK);
+    assert!(!unary_resp.headers().contains_key(RECEIPT_HEADER));
     let unary_json: Value =
         serde_json::from_slice(&unary_resp.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
@@ -242,8 +247,138 @@ async fn proxies_unary_and_sse_and_records_zero_pii_telemetry() {
         .collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["tenant"], "acme");
-    assert_eq!(lines[0]["rpc_method"], "SendMessage");
-    assert_eq!(lines[1]["streaming"], true);
+    assert_eq!(lines[1]["tenant"], "default");
+    assert_eq!(lines[0]["meta"]["streaming"], false);
+    assert_eq!(lines[1]["meta"]["streaming"], true);
+    for line in lines {
+        assert_eq!(line.as_object().unwrap().len(), 8);
+        assert_eq!(line["schema"], "mizan.event.v1");
+        assert_eq!(line["tool"], "a2a-gateway");
+        assert_eq!(line["event"], "a2a_gateway_request");
+        assert!(line["ts_ms"].as_u64().unwrap() > 0);
+        assert!(line["latency_ms"].is_u64());
+        assert_eq!(line["ok"], true);
+        assert_eq!(line["meta"]["status"], 200);
+        assert!(line["meta"]["bytes_in"].as_u64().unwrap() > 0);
+        assert!(line["meta"]["bytes_out"].is_u64());
+    }
+    assert!(!raw.contains("SendMessage"));
+}
+
+const RECEIPT_HEADER: &str = "x-maqam-receipt-sha256";
+const RECEIPT_REQUEST: &str = r#"{"jsonrpc":"2.0","id":42,"method":"SendMessage","params":{"email":"receipt-test@example.invalid"}}"#;
+const EXPECTED_RECEIPT: &str = "65054462a6197db768161629610ac54e3ab6aba703d576120575eda503c844bf";
+
+async fn proxy_request(app: Router, payload: &'static str) -> Response {
+    app.oneshot(
+        Request::post("/agents/extractor")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(payload))
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn proof_config_attaches_deterministic_unary_receipts() {
+    let upstream = spawn_mock_agent().await;
+    let mut config = test_config(&upstream, None);
+    config.proof = toml::from_str(r#"url = "http://127.0.0.1:1""#).unwrap();
+    assert!(!config.proof.async_stamp);
+    assert_eq!(config.proof.timeout_ms, 1500);
+    let app = build_router(GatewayState::new(config));
+    for _ in 0..2 {
+        let response = proxy_request(app.clone(), RECEIPT_REQUEST).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[RECEIPT_HEADER], EXPECTED_RECEIPT);
+    }
+    let response = proxy_request(
+        app,
+        r#"{"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage"}"#,
+    )
+    .await;
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    assert!(!response.headers().contains_key(RECEIPT_HEADER));
+}
+
+#[tokio::test]
+async fn proof_env_overrides_enable_receipts() {
+    const CHILD: &str = "A2A_PROOF_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        // Set overrides on an isolated process to avoid racing other tests.
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "proof_env_overrides_enable_receipts"])
+            .env(CHILD, "1")
+            .env("MAQAM_PROOF_ASYNC_STAMP", "1")
+            .env("MAQAM_PROOF_URL", "http://127.0.0.1:1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let upstream = spawn_mock_agent().await;
+    let state = GatewayState::new(test_config(&upstream, None));
+    assert_eq!(
+        state.config.proof.url.as_deref(),
+        Some("http://127.0.0.1:1")
+    );
+    assert!(state.config.proof.async_stamp);
+    let response = proxy_request(build_router(state), RECEIPT_REQUEST).await;
+    assert_eq!(response.headers()[RECEIPT_HEADER], EXPECTED_RECEIPT);
+}
+
+#[tokio::test]
+async fn proof_async_stamp_posts_only_the_digest_in_background() {
+    let upstream = spawn_mock_agent().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, mut rx) = mpsc::channel(1);
+    let respond = Arc::new(Notify::new());
+    let respond_to_stamp = Arc::clone(&respond);
+    let proof = Router::new().route(
+        "/v1/stamps",
+        post(move |Json(payload): Json<Value>| async move {
+            tx.send(payload).await.unwrap();
+            respond_to_stamp.notified().await;
+            StatusCode::CREATED
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, proof).await.unwrap() });
+
+    let mut config = test_config(&upstream, None);
+    config.proof.url = Some(format!("http://{addr}/"));
+    config.proof.async_stamp = true;
+    config.proof.timeout_ms = 10_000;
+    let app = build_router(GatewayState::new(config));
+
+    let deadline = Duration::from_secs(3);
+    let response = tokio::time::timeout(deadline, proxy_request(app, RECEIPT_REQUEST))
+        .await
+        .expect("gateway waited for the stamp response");
+    assert_eq!(response.headers()[RECEIPT_HEADER], EXPECTED_RECEIPT);
+    let stamp = tokio::time::timeout(deadline, rx.recv())
+        .await
+        .expect("background stamp was not sent")
+        .unwrap();
+    respond.notify_one();
+    assert_eq!(
+        stamp,
+        json!({
+            "digest_sha256": EXPECTED_RECEIPT,
+            "kind": "a2a-jsonrpc-receipt",
+            "tool": "a2a-gateway",
+        })
+    );
 }
 
 #[tokio::test]
