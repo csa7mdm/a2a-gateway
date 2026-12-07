@@ -16,6 +16,14 @@ requests_per_sec = 10.0
 [telemetry]
 jsonl_path = "/var/log/a2a-gateway/telemetry.jsonl"
 
+[proof]
+# Set url or MAQAM_PROOF_URL to enable receipts for buffered A2A responses.
+# An empty MAQAM_PROOF_URL disables receipts.
+# url = "http://127.0.0.1:9010"
+# Set async_stamp or MAQAM_PROOF_ASYNC_STAMP=1 to POST digests to /v1/stamps.
+async_stamp = false
+timeout_ms = 1500
+
 [[agents]]
 id = "langextract"
 url = "http://127.0.0.1:9001/"

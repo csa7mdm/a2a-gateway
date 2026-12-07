@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use axum::{
     Json, Router,
     body::Body,

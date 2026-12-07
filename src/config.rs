@@ -40,6 +40,10 @@ pub struct GatewayConfig {
     #[serde(default)]
     pub telemetry: TelemetryConfig,
 
+    /// Optional Maqam Proof receipts.
+    #[serde(default)]
+    pub proof: ProofConfig,
+
     /// Registered upstream A2A agents.
     #[serde(default)]
     pub agents: Vec<AgentTarget>,
@@ -80,6 +84,38 @@ pub struct TelemetryConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProofConfig {
+    pub url: Option<String>,
+    pub async_stamp: bool,
+    pub timeout_ms: u64,
+}
+
+impl Default for ProofConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            async_stamp: false,
+            timeout_ms: 1500,
+        }
+    }
+}
+
+impl ProofConfig {
+    pub(crate) fn apply_env(&mut self) {
+        if let Ok(url) = std::env::var("MAQAM_PROOF_URL") {
+            self.url = Some(url);
+        }
+        self.url = self
+            .url
+            .take()
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty());
+        self.async_stamp |= std::env::var("MAQAM_PROOF_ASYNC_STAMP").as_deref() == Ok("1");
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentTarget {
     /// Stable URL-safe identifier (routed at `/agents/{id}` and `/{tenant}/agents/{id}`).
     pub id: String,
@@ -115,6 +151,7 @@ impl Default for GatewayConfig {
             auth: AuthConfig::default(),
             rate_limit: RateLimitConfig::default(),
             telemetry: TelemetryConfig::default(),
+            proof: ProofConfig::default(),
             agents: Vec::new(),
         }
     }

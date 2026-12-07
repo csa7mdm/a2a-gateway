@@ -1,4 +1,7 @@
+#![forbid(unsafe_code)]
+
 pub mod config;
+mod proof;
 pub mod registry;
 pub mod router;
 pub mod security;
