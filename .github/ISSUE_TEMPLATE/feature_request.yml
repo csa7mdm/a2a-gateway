@@ -1,0 +1,16 @@
+name: Feature / RFC Proposal
+description: Propose a focused improvement, benchmark, or integration
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem & concrete use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design (minimal footprint / zero-bloat preferred)
+    validations:
+      required: true
