@@ -25,6 +25,21 @@ pub struct ProxyMeta {
 
 const EVENT: &str = "a2a_gateway_request";
 
+/// Restrict tenant identifiers to opaque ASCII tokens (`[a-zA-Z0-9_-]`, max 64 chars)
+/// so untrusted request headers cannot inject freeform strings or PII into logs/JSONL.
+pub fn sanitize_tenant(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        "unknown".to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// Asynchronous JSONL and tracing emitter for Mizan zero-PII telemetry.
 #[derive(Clone)]
 pub struct TelemetrySink {
@@ -36,7 +51,8 @@ impl TelemetrySink {
         Self { jsonl_path }
     }
 
-    pub async fn record(&self, event: TelemetryEvent) {
+    pub async fn record(&self, mut event: TelemetryEvent) {
+        event.tenant = sanitize_tenant(&event.tenant);
         tracing::info!(
             tenant = %event.tenant,
             status = event.meta.status,
