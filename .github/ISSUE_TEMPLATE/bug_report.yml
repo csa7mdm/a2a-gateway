@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a reproducible bug or unexpected behavior
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and observed output.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Command / input used
+        2. Observed error / exit code
+        3. Expected result
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (OS, runtime/compiler version)
+      placeholder: "Windows 11 / Ubuntu 24.04, rustc / node / dotnet version"

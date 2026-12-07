@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -26,6 +28,10 @@ jobs:
           cp target/release/a2a-gateway dist/a2a-gateway-linux-x86_64
           cp target/release/langextract-agent dist/langextract-agent-linux-x86_64
           (cd dist && sha256sum a2a-gateway-linux-x86_64 langextract-agent-linux-x86_64 > checksums-linux-x86_64.sha256)
+      - name: Generate SLSA Build Provenance Attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/*'
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
