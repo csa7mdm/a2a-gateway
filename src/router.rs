@@ -56,6 +56,7 @@ impl GatewayState {
 pub fn build_router(state: GatewayState) -> Router {
     let max_body = state.config.max_body_bytes;
     Router::new()
+        .route("/healthz", get(health_live))
         .route("/health/live", get(health_live))
         .route("/health/ready", get(health_ready))
         .route("/.well-known/agent-card.json", get(get_agent_card))
