@@ -140,6 +140,34 @@ async fn health_and_aggregated_agent_card_discover_upstream_skills() {
 }
 
 #[tokio::test]
+async fn healthz_returns_json_without_auth() {
+    let upstream = spawn_mock_agent().await;
+    let mut config = test_config(&upstream, None);
+    config.auth = AuthConfig {
+        bearer_tokens: vec!["test-token".to_string()],
+    };
+    let app = build_router(GatewayState::new(config));
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["status"], "live");
+}
+
+#[tokio::test]
 async fn rejects_non_json_content_type_before_proxying() {
     let upstream = spawn_mock_agent().await;
     let app = build_router(GatewayState::new(test_config(&upstream, None)));
