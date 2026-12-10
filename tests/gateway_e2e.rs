@@ -200,6 +200,56 @@ async fn rejects_non_json_content_type_before_proxying() {
     }
 }
 
+async fn post_with_content_type(app: &axum::Router, ct: &str) -> Value {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/agents/extractor")
+                .header("a2a-version", "1.0")
+                .header("content-type", ct)
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap()
+}
+
+#[tokio::test]
+async fn accepts_json_media_types_with_parameters() {
+    let upstream = spawn_mock_agent().await;
+    let app = build_router(GatewayState::new(test_config(&upstream, None)));
+
+    for ct in [
+        "application/json; charset=utf-8",
+        "application/a2a+json; charset=utf-8",
+        "APPLICATION/A2A+JSON;charset=UTF-8",
+    ] {
+        let body = post_with_content_type(&app, ct).await;
+        assert_ne!(body["error"]["code"], -32005, "ct={ct:?} was rejected");
+    }
+}
+
+#[tokio::test]
+async fn rejects_non_json_media_types_even_with_parameters() {
+    let upstream = spawn_mock_agent().await;
+    let app = build_router(GatewayState::new(test_config(&upstream, None)));
+
+    for ct in [
+        "text/plain; charset=utf-8",
+        "application/x-www-form-urlencoded; charset=utf-8",
+        "multipart/form-data; boundary=x",
+        "text/json; charset=utf-8",
+    ] {
+        let body = post_with_content_type(&app, ct).await;
+        assert_eq!(body["error"]["code"], -32005, "ct={ct:?}");
+    }
+}
+
 #[tokio::test]
 async fn proxies_unary_and_sse_and_records_zero_pii_telemetry() {
     let upstream = spawn_mock_agent().await;
