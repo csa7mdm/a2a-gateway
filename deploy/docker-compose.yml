@@ -1,0 +1,51 @@
+# Quickstart: a2a-gateway fronting two sample A2A agents, with
+# zero-PII telemetry enabled.
+#
+#   docker compose -f deploy/docker-compose.yml up --build
+#
+# Then, from the host:
+#   curl -s http://localhost:8090/health/ready
+#   curl -s http://localhost:8090/.well-known/agent-card.json
+#   curl -s -X POST http://localhost:8090/agents/langextract-a \
+#     -H "Content-Type: application/json" -H "A2A-Version: 1.0" \
+#     -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"demo-1","role":"ROLE_USER","parts":[{"text":"Hello from the quickstart."}]}}}'
+#
+# Telemetry (no message bodies, prompts, headers, or IPs) is appended
+# to telemetry.jsonl in the telemetry volume. The sample agents are
+# two instances of the bundled langextract-agent; replace them with
+# your own A2A agents by editing deploy/a2a-gateway.compose.toml.
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: a2a-gateway:quickstart
+    command: ["/etc/a2a-gateway/a2a-gateway.toml"]
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./a2a-gateway.compose.toml:/etc/a2a-gateway/a2a-gateway.toml:ro
+      - telemetry:/var/log/a2a-gateway
+    depends_on:
+      - agent-a
+      - agent-b
+    restart: unless-stopped
+
+  agent-a:
+    image: a2a-gateway:quickstart
+    entrypoint: ["langextract-agent"]
+    environment:
+      LANGEXTRACT_AGENT_BIND: "0.0.0.0:9001"
+      LANGEXTRACT_AGENT_URL: "http://agent-a:9001"
+    restart: unless-stopped
+
+  agent-b:
+    image: a2a-gateway:quickstart
+    entrypoint: ["langextract-agent"]
+    environment:
+      LANGEXTRACT_AGENT_BIND: "0.0.0.0:9001"
+      LANGEXTRACT_AGENT_URL: "http://agent-b:9001"
+    restart: unless-stopped
+
+volumes:
+  telemetry:

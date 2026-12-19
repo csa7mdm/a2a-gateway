@@ -60,6 +60,23 @@ cp a2a-gateway.example.toml a2a-gateway.local.toml
 a2a-gateway a2a-gateway.local.toml
 ```
 
+### Docker Compose quickstart
+
+A minimal Compose stack (gateway plus two sample `langextract-agent`
+instances, zero-PII telemetry on) lives in
+[`deploy/docker-compose.yml`](deploy/docker-compose.yml):
+
+```bash
+docker compose -f deploy/docker-compose.yml up --build
+curl -s http://localhost:8090/health/ready
+curl -s http://localhost:8090/.well-known/agent-card.json
+```
+
+The gateway config for the stack is
+[`deploy/a2a-gateway.compose.toml`](deploy/a2a-gateway.compose.toml);
+point its `[[agents]]` entries at your own A2A agents to front them
+instead of the samples. It is unauthenticated for local use only.
+
 ## Endpoints
 
 | Endpoint | Purpose |
