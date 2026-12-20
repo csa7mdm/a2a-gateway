@@ -1,6 +1,6 @@
 [package]
 name = "a2a-gateway"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Lean, production-grade Rust A2A Edge Gateway with strict media-type/CSRF defense, SSE streaming proxy, Mizan zero-PII telemetry, and MCP 2.0 discovery."
