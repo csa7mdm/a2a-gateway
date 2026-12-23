@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/csa7mdm/a2a-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/csa7mdm/a2a-gateway/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/a2a-gateway.svg)](https://crates.io/crates/a2a-gateway)
+[![Crates.io downloads](https://img.shields.io/crates/d/a2a-gateway.svg)](https://crates.io/crates/a2a-gateway)
+[![GitHub stars](https://img.shields.io/github/stars/csa7mdm/a2a-gateway.svg)](https://github.com/csa7mdm/a2a-gateway/stargazers)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/csa7mdm/a2a-gateway)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/csa7mdm/a2a-gateway/badge)](https://scorecard.dev/viewer/?uri=github.com/csa7mdm/a2a-gateway)
 
@@ -59,6 +61,8 @@ cargo install a2a-gateway --features langextract-agent
 cp a2a-gateway.example.toml a2a-gateway.local.toml
 a2a-gateway a2a-gateway.local.toml
 ```
+
+> **Running `a2a-gateway` in front of your agents?** If the sub-14 MB RSS footprint or A2A + MCP discovery helped your deployment, a [GitHub star](https://github.com/csa7mdm/a2a-gateway/stargazers) helps other edge-agent builders find it (and [open an issue](https://github.com/csa7mdm/a2a-gateway/issues/new) if an upstream agent card behaves unexpectedly).
 
 ### Docker Compose quickstart
 
