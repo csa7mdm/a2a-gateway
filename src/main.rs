@@ -27,8 +27,18 @@ async fn main() {
     };
 
     let bind_addr = config.bind.clone();
+    let health_interval_ms = config.health_check_interval_ms;
     let state = GatewayState::new(config);
     state.registry.refresh_cards(&state.client).await;
+
+    let health_task = if health_interval_ms > 0 {
+        Some(state.registry.spawn_health_check_loop(
+            state.client.clone(),
+            std::time::Duration::from_millis(health_interval_ms),
+        ))
+    } else {
+        None
+    };
 
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(&bind_addr)
@@ -43,6 +53,10 @@ async fn main() {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
+
+    if let Some(handle) = health_task {
+        handle.abort();
+    }
 }
 
 async fn shutdown_signal() {

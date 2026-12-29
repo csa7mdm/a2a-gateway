@@ -61,6 +61,30 @@ impl AgentRegistry {
             .count()
     }
 
+    pub async fn mark_unhealthy(&self, id: &str) {
+        let mut guard = self.inner.write().await;
+        if let Some(entry) = guard.get_mut(id) {
+            entry.healthy = false;
+        }
+    }
+
+    pub fn spawn_health_check_loop(
+        &self,
+        client: reqwest::Client,
+        interval: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        let registry = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                registry.refresh_cards(&client).await;
+            }
+        })
+    }
+
     /// Fetch `/.well-known/agent-card.json` from each registered upstream agent
     /// and update its cached skills, streaming capability, and health flag.
     pub async fn refresh_cards(&self, client: &reqwest::Client) {
