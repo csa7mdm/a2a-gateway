@@ -6,6 +6,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/csa7mdm/a2a-gateway.svg)](https://github.com/csa7mdm/a2a-gateway/stargazers)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/csa7mdm/a2a-gateway)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/csa7mdm/a2a-gateway/badge)](https://scorecard.dev/viewer/?uri=github.com/csa7mdm/a2a-gateway)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18983/badge)](https://www.bestpractices.dev/projects/18983)
 
 Lean, production-grade **Rust A2A (Agent2Agent v1.0) Edge Gateway** engineered for low-memory VMs (such as GCP Always Free `e2-micro`), featuring:
 
