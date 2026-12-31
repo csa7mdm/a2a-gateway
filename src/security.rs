@@ -90,6 +90,10 @@ const MAX_TENANT_KEY_LEN: usize = 128;
 /// Key used for tenant names longer than `MAX_TENANT_KEY_LEN`.
 const OVERSIZED_TENANT_KEY: &str = "<oversized-tenant>";
 
+/// Minimum Retry-After delay, also used when `requests_per_sec = 0.0` disables
+/// refill and an exhausted bucket never recovers.
+const MIN_RETRY_AFTER_SECS: u64 = 1;
+
 /// Lightweight per-tenant token-bucket rate limiter.
 pub struct TenantRateLimiter {
     burst: f64,
@@ -108,10 +112,19 @@ impl TenantRateLimiter {
 
     /// Consume 1 token for `tenant`; returns `false` when rate-limited.
     pub fn allow(&self, tenant: &str) -> bool {
+        self.try_allow(tenant).is_ok()
+    }
+
+    /// Consume 1 token for `tenant`; when rate-limited, returns the number of
+    /// seconds to wait before retrying.
+    pub fn try_allow(&self, tenant: &str) -> Result<(), u64> {
+        self.try_allow_at(tenant, Instant::now())
+    }
+
+    fn try_allow_at(&self, tenant: &str, now: Instant) -> Result<(), u64> {
         if self.burst <= 0.0 {
-            return true;
+            return Ok(());
         }
-        let now = Instant::now();
         let key = if tenant.len() > MAX_TENANT_KEY_LEN {
             OVERSIZED_TENANT_KEY
         } else {
@@ -131,21 +144,29 @@ impl TenantRateLimiter {
             tokens: self.burst,
             last_refill: now,
         };
-        let allowed = self.consume(&mut bucket, now);
+        let result = self.consume(&mut bucket, now);
         map.insert(key.to_owned(), bucket);
-        allowed
+        result
     }
 
-    fn consume(&self, bucket: &mut Bucket, now: Instant) -> bool {
+    fn consume(&self, bucket: &mut Bucket, now: Instant) -> Result<(), u64> {
         let elapsed = now.duration_since(bucket.last_refill).as_secs_f64();
         bucket.tokens = (bucket.tokens + elapsed * self.rps).min(self.burst);
         bucket.last_refill = now;
         if bucket.tokens >= 1.0 {
             bucket.tokens -= 1.0;
-            true
+            Ok(())
         } else {
-            false
+            Err(self.retry_after_secs(bucket.tokens))
         }
+    }
+
+    fn retry_after_secs(&self, tokens: f64) -> u64 {
+        if self.rps <= 0.0 {
+            return MIN_RETRY_AFTER_SECS;
+        }
+        let wait = ((1.0 - tokens) / self.rps).ceil();
+        (wait as u64).max(MIN_RETRY_AFTER_SECS)
     }
 
     /// Drop one bucket to make room. A bucket that has refilled to full is preferred,
@@ -183,7 +204,7 @@ impl TenantRateLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn limiter(burst: u32, rps: f64) -> TenantRateLimiter {
         TenantRateLimiter::new(&RateLimitConfig {
@@ -263,5 +284,52 @@ mod tests {
             limiter.allow(evicted[0]),
             "a tenant lost its allowance after its refilled bucket was evicted"
         );
+    }
+
+    #[test]
+    fn token_bucket_exhausts_burst_and_refills() {
+        let limiter = limiter(2, 0.5);
+        let t0 = Instant::now();
+
+        assert_eq!(limiter.try_allow_at("acme", t0), Ok(()));
+        assert_eq!(limiter.try_allow_at("acme", t0), Ok(()));
+        assert_eq!(limiter.try_allow_at("acme", t0), Err(2));
+        assert_eq!(limiter.try_allow_at("other", t0), Ok(()));
+
+        assert_eq!(
+            limiter.try_allow_at("acme", t0 + Duration::from_secs(1)),
+            Err(1)
+        );
+        assert_eq!(
+            limiter.try_allow_at("acme", t0 + Duration::from_secs(2)),
+            Ok(())
+        );
+        assert_eq!(
+            limiter.try_allow_at("acme", t0 + Duration::from_secs(2)),
+            Err(2)
+        );
+
+        let later = t0 + Duration::from_secs(60);
+        assert_eq!(limiter.try_allow_at("acme", later), Ok(()));
+        assert_eq!(limiter.try_allow_at("acme", later), Ok(()));
+        assert_eq!(limiter.try_allow_at("acme", later), Err(2));
+    }
+
+    #[test]
+    fn zero_refill_rate_uses_one_second_retry_after_fallback() {
+        let zero_refill = limiter(1, 0.0);
+        let t0 = Instant::now();
+
+        assert_eq!(zero_refill.try_allow_at("acme", t0), Ok(()));
+        assert_eq!(zero_refill.try_allow_at("acme", t0), Err(1));
+        assert_eq!(
+            zero_refill.try_allow_at("acme", t0 + Duration::from_secs(3_600)),
+            Err(1)
+        );
+
+        let disabled = limiter(0, 0.0);
+        for _ in 0..5 {
+            assert_eq!(disabled.try_allow_at("acme", t0), Ok(()));
+        }
     }
 }

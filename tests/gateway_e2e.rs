@@ -508,12 +508,13 @@ async fn enforces_bearer_auth_and_per_tenant_rate_limit() {
         .unwrap();
     assert_eq!(ok.status(), StatusCode::OK);
 
-    // Second call for same tenant with burst=1 -> 429
-    let limited = app
+    // A different tenant has its own bucket -> 200
+    let other_tenant = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/tenant-a/agents/extractor")
+                .uri("/tenant-b/agents/extractor")
                 .header("content-type", "application/json")
                 .header("authorization", format!("Bearer {token}"))
                 .body(Body::from(
@@ -523,7 +524,35 @@ async fn enforces_bearer_auth_and_per_tenant_rate_limit() {
         )
         .await
         .unwrap();
+    assert_eq!(other_tenant.status(), StatusCode::OK);
+
+    // Second call for same tenant with burst=1 -> 429
+    let limited = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/tenant-a/agents/extractor")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":3,"method":"SendMessage"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        limited.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+    assert_eq!(limited.headers().get(header::RETRY_AFTER).unwrap(), "1");
+    let limited_body: Value =
+        serde_json::from_slice(&limited.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        limited_body,
+        json!({ "error": "rate_limit_exceeded", "tenant": "tenant-a" })
+    );
 }
 
 #[tokio::test]
