@@ -140,12 +140,16 @@ async fn proxy_agent_inner(
         );
     }
 
-    if !state.rate_limiter.allow(&tenant) {
-        return (
+    if let Err(retry_after) = state.rate_limiter.try_allow(&tenant) {
+        let mut response = (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({ "error": "rate_limit_exceeded", "tenant": tenant })),
         )
             .into_response();
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
+        return response;
     }
 
     let Some(agent) = state.registry.get(&agent_id).await else {
