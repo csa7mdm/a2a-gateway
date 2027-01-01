@@ -6,6 +6,17 @@ Notable changes in each release of a2a-gateway. Versions follow [Semantic Versio
 
 - Dependency updates, including `toml` 1.2 (#4) and `tower-http` 0.7 (#3).
 
+## [0.2.2] - 2027-01-01
+
+### Security
+
+- Added `Retry-After` header to `429` rate-limit responses with token-bucket tests (#43), contributed by `@shiwng`.
+- Added mutation-killer unit tests for `is_json_content_type` and `check_bearer_auth` guards (#42).
+
+### Fixed
+
+- Mark upstream agents unhealthy immediately on `502` connect failures and run a periodic background `refresh_cards` loop so `/health/ready`, the aggregated Agent Card, and MCP `tools/list` stay in sync (#42, fixes `#32`, reported by `@rxolve`).
+
 ## [0.2.1] - 2026-12-20
 
 ### Security
