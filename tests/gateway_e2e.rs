@@ -585,3 +585,136 @@ async fn mcp_v2_server_discover_exposes_registered_a2a_skills() {
         "extractor__extract_entities"
     );
 }
+
+#[tokio::test]
+async fn failed_proxy_call_marks_agent_unhealthy_and_updates_ready() {
+    let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead_listener.local_addr().unwrap();
+    drop(dead_listener);
+
+    let state = GatewayState::new(test_config(&format!("http://{dead_addr}"), None));
+    let app = build_router(state);
+
+    let proxy_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/agents/extractor")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("a2a-version", "1.0")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(proxy_resp.status(), StatusCode::BAD_GATEWAY);
+
+    let ready_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = ready_resp.into_body().collect().await.unwrap().to_bytes();
+    let ready_json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ready_json["healthyAgents"], 0);
+
+    let card_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/.well-known/agent-card.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(card_resp.status(), StatusCode::OK);
+    let card_bytes = card_resp.into_body().collect().await.unwrap().to_bytes();
+    let card_json: Value = serde_json::from_slice(&card_bytes).unwrap();
+    assert_eq!(card_json["skills"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn periodic_health_loop_recovers_late_starting_agent() {
+    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let state = GatewayState::new(test_config(&format!("http://{addr}"), None));
+    state.registry.refresh_cards(&state.client).await;
+    assert_eq!(state.registry.healthy_count().await, 0);
+
+    let loop_handle = state
+        .registry
+        .spawn_health_check_loop(state.client.clone(), Duration::from_millis(30));
+
+    let late_app = Router::new().route(
+        "/.well-known/agent-card.json",
+        get(|| async {
+            Json(json!({
+                "name": "late-agent",
+                "version": "1.0.0",
+                "capabilities": { "streaming": false },
+                "skills": [
+                    {
+                        "id": "late_skill",
+                        "name": "Late Skill",
+                        "description": "Recovered by periodic refresh",
+                        "tags": ["recovery"]
+                    }
+                ]
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    let server_handle = tokio::spawn(async move {
+        axum::serve(listener, late_app).await.unwrap();
+    });
+
+    let app = build_router(state.clone());
+    let mut became_ready = false;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        if state.registry.healthy_count().await == 1 {
+            became_ready = true;
+            break;
+        }
+    }
+    assert!(became_ready, "agent did not recover within 1.6s");
+
+    let ready_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready_resp.status(), StatusCode::OK);
+
+    let card_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/.well-known/agent-card.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let card_bytes = card_resp.into_body().collect().await.unwrap().to_bytes();
+    let card_json: Value = serde_json::from_slice(&card_bytes).unwrap();
+    assert_eq!(card_json["skills"][0]["id"], "extractor:late_skill");
+
+    loop_handle.abort();
+    server_handle.abort();
+}

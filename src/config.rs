@@ -28,6 +28,10 @@ pub struct GatewayConfig {
     #[serde(default = "default_upstream_timeout_ms")]
     pub upstream_timeout_ms: u64,
 
+    /// Periodic upstream agent card / health refresh interval in milliseconds (0 disables).
+    #[serde(default = "default_health_check_interval_ms")]
+    pub health_check_interval_ms: u64,
+
     /// Optional bearer token authentication.
     #[serde(default)]
     pub auth: AuthConfig,
@@ -148,6 +152,7 @@ impl Default for GatewayConfig {
             description: default_gateway_description(),
             max_body_bytes: default_max_body_bytes(),
             upstream_timeout_ms: default_upstream_timeout_ms(),
+            health_check_interval_ms: default_health_check_interval_ms(),
             auth: AuthConfig::default(),
             rate_limit: RateLimitConfig::default(),
             telemetry: TelemetryConfig::default(),
@@ -194,6 +199,10 @@ fn default_max_body_bytes() -> usize {
 
 fn default_upstream_timeout_ms() -> u64 {
     30_000
+}
+
+fn default_health_check_interval_ms() -> u64 {
+    15_000
 }
 
 fn default_burst() -> u32 {

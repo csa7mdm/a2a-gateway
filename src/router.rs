@@ -180,6 +180,7 @@ async fn proxy_agent_inner(
     let upstream_resp = match req_builder.body(body).send().await {
         Ok(resp) => resp,
         Err(err) => {
+            state.registry.mark_unhealthy(&agent_id).await;
             let latency_ms = started.elapsed().as_millis() as u64;
             state
                 .telemetry
