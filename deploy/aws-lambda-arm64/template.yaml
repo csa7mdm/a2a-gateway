@@ -1,0 +1,82 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: a2a-gateway Rust A2A v1.0 + MCP 2.0 Edge Gateway Benchmark Matrix (Graviton2 arm64 vs x86_64)
+
+Globals:
+  Function:
+    Timeout: 10
+    Runtime: provided.al2023
+    Handler: a2a-gateway
+    Environment:
+      Variables:
+        AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+        AWS_LWA_PORT: "8090"
+        AWS_LWA_READINESS_CHECK_PATH: /healthz
+        RUST_LOG: warn
+
+Resources:
+  ApiArm64128:
+    Type: AWS::Serverless::HttpApi
+  ApiArm64256:
+    Type: AWS::Serverless::HttpApi
+  ApiX86128:
+    Type: AWS::Serverless::HttpApi
+
+  A2AGatewayArm64128:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: a2a-gateway-arm64-128
+      CodeUri: ./a2a-gateway-arm64.zip
+      Architectures: [arm64]
+      MemorySize: 128
+      Layers:
+        - !Sub "arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:25"
+      Events:
+        HttpApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ApiArm64128
+            Path: /{proxy+}
+            Method: ANY
+
+  A2AGatewayArm64256:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: a2a-gateway-arm64-256
+      CodeUri: ./a2a-gateway-arm64.zip
+      Architectures: [arm64]
+      MemorySize: 256
+      Layers:
+        - !Sub "arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:25"
+      Events:
+        HttpApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ApiArm64256
+            Path: /{proxy+}
+            Method: ANY
+
+  A2AGatewayX86128:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: a2a-gateway-x86-128
+      CodeUri: ./a2a-gateway-x86_64.zip
+      Architectures: [x86_64]
+      MemorySize: 128
+      Layers:
+        - !Sub "arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:25"
+      Events:
+        HttpApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ApiX86128
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  Arm64128Url:
+    Value: !Sub "https://${ApiArm64128}.execute-api.${AWS::Region}.amazonaws.com"
+  Arm64256Url:
+    Value: !Sub "https://${ApiArm64256}.execute-api.${AWS::Region}.amazonaws.com"
+  X86128Url:
+    Value: !Sub "https://${ApiX86128}.execute-api.${AWS::Region}.amazonaws.com"
