@@ -332,4 +332,78 @@ mod tests {
             assert_eq!(disabled.try_allow_at("acme", t0), Ok(()));
         }
     }
+
+    #[test]
+    fn json_content_type_accepts_json_and_plus_json_variants() {
+        for valid in [
+            "application/json",
+            "application/json; charset=utf-8",
+            "APPLICATION/A2A+JSON",
+            "application/problem+json; charset=utf-8",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, valid.parse().unwrap());
+            assert!(
+                is_json_content_type(&headers),
+                "expected valid JSON media type: {valid}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_content_type_rejects_missing_and_non_json_variants() {
+        assert!(!is_json_content_type(&HeaderMap::new()));
+        for invalid in [
+            "text/plain",
+            "application/x-www-form-urlencoded",
+            "text/json",
+            "application/+json",
+            "application/json+xml",
+            "application",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, invalid.parse().unwrap());
+            assert!(
+                !is_json_content_type(&headers),
+                "expected rejected media type: {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_bearer_auth_enforces_scheme_length_and_token_match() {
+        let open_cfg = AuthConfig {
+            bearer_tokens: vec![],
+        };
+        assert!(check_bearer_auth(&HeaderMap::new(), &open_cfg));
+
+        let cfg = AuthConfig {
+            bearer_tokens: vec!["secret-one".to_string(), "secret-two".to_string()],
+        };
+        assert!(!check_bearer_auth(&HeaderMap::new(), &cfg));
+
+        for bad in [
+            "Basic c2VjcmV0LW9uZQ==",
+            "Token secret-one",
+            "Bearer wrong-token",
+            "Bearer secret-on",
+            "Bearer secret-one1",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::AUTHORIZATION, bad.parse().unwrap());
+            assert!(
+                !check_bearer_auth(&headers, &cfg),
+                "expected rejected auth header: {bad}"
+            );
+        }
+
+        for good in ["Bearer secret-one", "bearer secret-two"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::AUTHORIZATION, good.parse().unwrap());
+            assert!(
+                check_bearer_auth(&headers, &cfg),
+                "expected accepted auth header: {good}"
+            );
+        }
+    }
 }
